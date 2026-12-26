@@ -1,0 +1,600 @@
+---
+title: "GIRAFFE validation study: analyses reported in the article"
+---
+
+This file contains the analyses reported in the article and its online resources, in the order in which they are reported. Each section names the table, figure or statement it produces. Tables are written to `code/output/tables/` and figures to `code/output/figures/`.
+
+**Data.** The analyses use `data/trials.csv` (one row per trial). The dispersion analysis (Section 4) additionally requires the participants' free-text responses, which are not shared, and is skipped when they are not available. It also requires the NRC Valence, Arousal, and Dominance Lexicon, version 2.1 (Mohammad, 2025), which may not be redistributed. It can be downloaded from https://saifmohammad.com/WebPages/nrc-vad.html and placed at `data/NRC-VAD-Lexicon-v2.1.txt`.
+
+**Running.** From the main folder (which contains `GIRAFFE.Rproj`):
+
+```
+Rscript -e 'knitr::knit("code/analysis.Rmd", output = "code/analysis.md")'
+```
+
+Fitted models are saved in `code/output/models/` and reused on later runs. Fitting them for the first time can take several minutes per model.
+
+```{r setup, message = FALSE, warning = FALSE}
+library(tidyverse)
+library(here)
+library(lme4)
+library(lmerTest)
+library(car)
+library(emmeans)
+emm_options(lmer.df = "asymptotic")
+
+knitr::opts_knit$set(base.dir = here("code"))
+knitr::opts_chunk$set(message = FALSE, warning = FALSE, fig.path = "output/figures/analysis-", dpi = 150)
+
+dir_tables  <- here("code", "output", "tables")
+dir_figures <- here("code", "output", "figures")
+dir_models  <- here("code", "output", "models")
+for (d in c(dir_tables, dir_figures, dir_models)) dir.create(d, showWarnings = FALSE, recursive = TRUE)
+
+path_trials    <- here("data", "trials.csv")
+path_vad       <- here("data", "NRC-VAD-Lexicon-v2.1.txt")
+path_free_text <- Sys.getenv("GIRAFFE_FREE_TEXT")   # not shared; see the introduction
+has_free_text  <- nzchar(path_free_text) && file.exists(path_free_text) && file.exists(path_vad)
+
+emotion_levels   <- c("Happiness", "Surprise", "Anger", "Sadness", "Fear", "Disgust", "Neutral")
+face_age_levels  <- c("young", "middle", "old")
+rater_age_levels <- c("young", "middle", "old")
+as_factors <- function(d) d %>%
+  mutate(face_age = factor(face_age, levels = face_age_levels),
+         rater_age = factor(rater_age, levels = rater_age_levels),
+         emotion = factor(emotion, levels = emotion_levels))
+
+trials <- read_csv(path_trials, show_col_types = FALSE) %>% as_factors()
+mc <- trials %>% filter(method == "MC")   # forced choice
+oe <- trials %>% filter(method == "OE")   # free labeling
+
+save_table <- function(d, name) { write_csv(d, file.path(dir_tables, paste0(name, ".csv"))); invisible(d) }
+fit_or_load <- function(name, fit) {
+  f <- file.path(dir_models, paste0(name, ".rds"))
+  if (file.exists(f)) return(readRDS(f))
+  m <- fit(); saveRDS(m, f); m
+}
+ctl <- glmerControl(optimizer = "bobyqa", optCtrl = list(maxfun = 2e5))
+f_glmm <- correct ~ (rater_age + face_age + emotion)^2 + (1 | pid) + (1 | face_id) + (1 | image_id)
+glmm_data <- function(d) d %>% mutate(pid = factor(pid), face_id = factor(face_id), image_id = factor(image_id))
+
+# Population-averaged percentages: estimates averaged over all random effects
+# (bias adjustment with the total random-effect SD)
+sigma_re <- function(m) sqrt(sum(as.data.frame(VarCorr(m))$vcov))
+glmm_emm_pa <- function(m, spec, data) {
+  as_tibble(summary(emmeans(m, spec, data = data, type = "response",
+                            bias.adjust = TRUE, sigma = sigma_re(m)))) %>%
+    mutate(across(c(prob, asymp.LCL, asymp.UCL), ~ 100 * .x))
+}
+# Pairwise comparisons: odds ratios with unadjusted 95% CIs and Holm-corrected p values
+# within each expression
+glmm_contrasts <- function(m, spec, data) {
+  pr <- pairs(emmeans(m, spec, data = data))
+  ci <- as_tibble(confint(pr, type = "response", adjust = "none"))
+  p  <- as_tibble(summary(pr, type = "response", adjust = "holm"))
+  p %>% transmute(contrast = as.character(contrast), emotion, odds.ratio, p_holm = p.value) %>%
+    left_join(ci %>% transmute(contrast = as.character(contrast), emotion, or_lo = asymp.LCL, or_hi = asymp.UCL),
+              by = c("contrast", "emotion")) %>%
+    relocate(or_lo, or_hi, .after = odds.ratio)
+}
+# Linear mixed models: differences and Cohen's d (difference divided by the total SD of
+# all variance components), unadjusted 95% CIs, Holm-corrected p values within each expression.
+# Positive values: more dispersed labels for the older age group of the pair
+lmm_contrasts <- function(m, spec) {
+  pr <- pairs(emmeans(m, spec), reverse = TRUE)
+  sd_tot <- sqrt(sum(as.data.frame(VarCorr(m))$vcov))
+  ci <- as_tibble(confint(pr, adjust = "none"))
+  p  <- as_tibble(summary(pr, adjust = "holm"))
+  p %>% transmute(contrast = as.character(contrast), emotion, estimate, p_holm = p.value) %>%
+    left_join(ci %>% transmute(contrast = as.character(contrast), emotion, lo = asymp.LCL, hi = asymp.UCL),
+              by = c("contrast", "emotion")) %>%
+    mutate(d = estimate / sd_tot, d_lo = lo / sd_tot, d_hi = hi / sd_tot)
+}
+
+# Figure style
+age_labels <- c(young = "Young", middle = "Middle-aged", old = "Older")
+ink <- "#0b0b0b"; ink2 <- "#52514e"; muted <- "#8f8d87"; grid <- "#e6e5e1"; accent <- "#1c5cab"
+age_cols <- c(young = "#9ec5f4", middle = "#3987e5", old = "#104281")
+theme_fig <- function(base = 8.5) {
+  theme_classic(base_size = base, base_family = "Helvetica") +
+    theme(axis.line = element_line(colour = muted, linewidth = 0.3),
+          axis.ticks = element_line(colour = muted, linewidth = 0.3),
+          axis.text = element_text(colour = ink2), axis.title = element_text(colour = ink),
+          strip.background = element_blank(),
+          strip.text = element_text(colour = ink, face = "bold", hjust = 0, size = base),
+          panel.grid.major.y = element_line(colour = grid, linewidth = 0.25),
+          legend.position = "bottom", legend.title = element_blank(),
+          legend.text = element_text(colour = ink2), plot.margin = margin(4, 6, 4, 4))
+}
+save_fig <- function(p, name, w, h) {
+  ggsave(file.path(dir_figures, paste0(name, ".tiff")), p, width = w, height = h,
+         dpi = 600, compression = "lzw", bg = "white")
+  ggsave(file.path(dir_figures, paste0(name, ".pdf")), p, width = w, height = h, bg = "white")
+}
+```
+
+# 1 Per-image norms and curated sets
+
+For each image: percentage of correct forced-choice responses with a 95% Wilson confidence interval, and the percentage of free labels that agree with the intended expression. An identity is included in the curated set of an expression if its accuracy is at or above the mean minus 1 SD of per-image accuracy for that expression at all three face ages (**Table S13**).
+
+```{r norms}
+wilson <- function(k, n, z = 1.96) {
+  p <- k / n
+  centre <- (p + z^2 / (2 * n)) / (1 + z^2 / n)
+  half <- z * sqrt(p * (1 - p) / n + z^2 / (4 * n^2)) / (1 + z^2 / n)
+  tibble(lo = centre - half, hi = centre + half)
+}
+modal <- function(x) names(sort(table(x), decreasing = TRUE))[1]   # ties: alphabetical
+
+image_norms <- mc %>%
+  group_by(image_id, face_id, identity_gender, face_age, emotion) %>%
+  summarise(n_fc = n(), k_fc = sum(correct), modal_fc = modal(choice), .groups = "drop") %>%
+  mutate(acc_fc = 100 * k_fc / n_fc,
+         wilson(k_fc, n_fc) %>% transmute(acc_fc_lo = 100 * lo, acc_fc_hi = 100 * hi)) %>%
+  left_join(oe %>% group_by(image_id) %>%
+              summarise(n_oe = n(), acc_oe = 100 * mean(correct), modal_oe_family = modal(choice), .groups = "drop"),
+            by = "image_id")
+
+thresholds <- image_norms %>% group_by(emotion) %>%
+  summarise(mean_acc = mean(acc_fc), sd_acc = sd(acc_fc), threshold = mean_acc - sd_acc, .groups = "drop")
+curated <- image_norms %>%
+  group_by(face_id, identity_gender, emotion) %>%
+  summarise(min_acc = min(acc_fc), n_ages = n(), .groups = "drop") %>%
+  left_join(thresholds, by = "emotion") %>%
+  mutate(recommended = n_ages == 3 & min_acc >= threshold)
+image_norms <- image_norms %>%
+  left_join(curated %>% select(face_id, emotion, recommended), by = c("face_id", "emotion")) %>%
+  arrange(emotion, face_id, face_age)
+save_table(image_norms, "image_norms")
+
+table_s13 <- curated %>% group_by(emotion) %>%
+  summarise(threshold = first(threshold), identities = sum(recommended),
+            women = sum(recommended & identity_gender == "Female"),
+            men = sum(recommended & identity_gender == "Male"), .groups = "drop") %>%
+  left_join(image_norms %>% group_by(emotion) %>%
+              summarise(all_mean = mean(acc_fc), all_sd = sd(acc_fc),
+                        curated_mean = mean(acc_fc[recommended]), curated_sd = sd(acc_fc[recommended]),
+                        curated_min = min(acc_fc[recommended]), .groups = "drop"),
+            by = "emotion")
+save_table(table_s13, "table_S13_curated_sets")
+knitr::kable(table_s13, digits = 1)
+```
+
+# 2 Forced-choice accuracy
+
+Logistic mixed-effects model with participant age group, face age, expression and all two-way interactions as fixed effects, and random intercepts for participant, identity and image.
+
+```{r fc-model}
+m_fc <- fit_or_load("fc_2way_image", function()
+  glmer(f_glmm, data = glmm_data(mc), family = binomial, control = ctl))
+```
+
+**Table 1.** Omnibus tests (Type II Wald χ² tests).
+
+```{r table-1}
+table_1 <- save_table(as_tibble(Anova(m_fc, type = 2), rownames = "term"), "table_1_forced_choice_omnibus")
+knitr::kable(table_1, digits = 3)
+```
+
+**Three-way interaction.** Likelihood-ratio test of participant age × face age × expression. Both models are fitted with the same approximation (`nAGQ = 0`), as required for a valid comparison.
+
+```{r fc-threeway}
+f_glmm3 <- correct ~ rater_age * face_age * emotion + (1 | pid) + (1 | face_id) + (1 | image_id)
+m_fc2_0 <- fit_or_load("fc_2way_image_nagq0", function()
+  glmer(f_glmm, data = glmm_data(mc), family = binomial, nAGQ = 0, control = ctl))
+m_fc3_0 <- fit_or_load("fc_3way_image_nagq0", function()
+  glmer(f_glmm3, data = glmm_data(mc), family = binomial, nAGQ = 0, control = ctl))
+lrt <- save_table(as_tibble(anova(m_fc2_0, m_fc3_0), rownames = "model"), "text_forced_choice_threeway_lrt")
+knitr::kable(lrt, digits = 3)
+```
+
+**Table S2** (forced choice). Random-effect standard deviations (logit scale).
+
+```{r table-s2-fc}
+re_sd <- function(m) as.data.frame(VarCorr(m)) %>% transmute(random_intercept = grp, sd = sdcor)
+knitr::kable(re_sd(m_fc), digits = 2)
+```
+
+**Accuracy per expression** (Results text), population-averaged.
+
+```{r fc-by-expression}
+fc_expr <- save_table(glmm_emm_pa(m_fc, ~ emotion, mc), "text_forced_choice_by_expression")
+knitr::kable(fc_expr %>% select(emotion, prob, asymp.LCL, asymp.UCL), digits = 1)
+```
+
+**Table S3.** Accuracy by expression and face age, with pairwise face-age comparisons.
+
+```{r table-s3}
+fc_emm_face <- save_table(glmm_emm_pa(m_fc, ~ face_age | emotion, mc), "table_S3_forced_choice_face_age_estimates")
+fc_con_face <- save_table(glmm_contrasts(m_fc, ~ face_age | emotion, mc), "table_S3_forced_choice_face_age_contrasts")
+knitr::kable(fc_emm_face %>% select(emotion, face_age, prob, asymp.LCL, asymp.UCL), digits = 1)
+knitr::kable(fc_con_face, digits = 3)
+```
+
+**Table S4.** Accuracy by expression and participant age, with the comparison of the youngest and oldest groups (Holm-corrected for the three pairwise comparisons).
+
+```{r table-s4}
+fc_emm_rater <- save_table(glmm_emm_pa(m_fc, ~ rater_age | emotion, mc), "table_S4_forced_choice_participant_age_estimates")
+fc_con_rater <- save_table(glmm_contrasts(m_fc, ~ rater_age | emotion, mc) %>% filter(contrast == "young / old"),
+                           "table_S4_forced_choice_participant_age_contrasts")
+knitr::kable(fc_emm_rater %>% select(emotion, rater_age, prob, asymp.LCL, asymp.UCL), digits = 1)
+knitr::kable(fc_con_rater, digits = 3)
+```
+
+**Table S5.** Forced-choice responses (%) to neutral and sad faces by face age.
+
+```{r table-s5}
+misclassification_table <- function(d) {
+  groups <- c("Intended emotion", "Anger", "Disgust", "Sadness or neutral",
+              "Other (fear, surprise, happiness)", "Outside the seven families")
+  d %>% filter(emotion %in% c("Neutral", "Sadness")) %>%
+    mutate(group = case_when(choice == as.character(emotion) ~ "Intended emotion",
+                             choice %in% c("Anger", "Disgust") ~ choice,
+                             choice %in% c("Sadness", "Neutral") ~ "Sadness or neutral",
+                             choice == "Other" ~ "Outside the seven families",
+                             TRUE ~ "Other (fear, surprise, happiness)"),
+           group = factor(group, levels = groups)) %>%
+    count(emotion, face_age, group) %>%
+    group_by(emotion, face_age) %>% mutate(pct = 100 * n / sum(n)) %>% ungroup() %>%
+    select(-n) %>% pivot_wider(names_from = face_age, values_from = pct) %>%
+    arrange(desc(emotion), group)
+}
+table_s5 <- save_table(misclassification_table(mc), "table_S5_forced_choice_misclassifications")
+knitr::kable(table_s5, digits = 1)
+```
+
+**Figure 2.** Accuracy per expression and face age. Grey lines: individual identities (per-image accuracy); blue points: population-averaged estimates with 95% CIs. Panel titles: odds ratio [95% CI] for young vs. older faces; asterisk: Holm-corrected p < .05.
+
+```{r figure-2, fig.width = 6.9, fig.height = 4.6}
+strip <- fc_con_face %>% filter(contrast == "young / old") %>%
+  mutate(lab = sprintf("%s\nOR %.2f [%.2f, %.2f]%s", emotion, odds.ratio, or_lo, or_hi,
+                       ifelse(p_holm < .05, "*", "")))
+fig2 <- ggplot(image_norms, aes(face_age, acc_fc)) +
+  geom_line(aes(group = face_id), colour = muted, alpha = 0.35, linewidth = 0.3) +
+  geom_line(data = fc_emm_face, aes(face_age, prob, group = 1), colour = accent, linewidth = 0.9) +
+  geom_errorbar(data = fc_emm_face, aes(face_age, ymin = asymp.LCL, ymax = asymp.UCL), inherit.aes = FALSE,
+                width = 0.12, colour = accent, linewidth = 0.5) +
+  geom_point(data = fc_emm_face, aes(face_age, prob), colour = accent, fill = "white",
+             shape = 21, size = 1.9, stroke = 0.8) +
+  facet_wrap(~ emotion, nrow = 2, labeller = as_labeller(setNames(strip$lab, strip$emotion))) +
+  scale_x_discrete(labels = age_labels, expand = expansion(add = 0.25)) +
+  scale_y_continuous(limits = c(0, 100), breaks = seq(0, 100, 25), expand = expansion(add = c(0, 2))) +
+  labs(x = "Face age", y = "Correct identification (%)") +
+  theme_fig() + theme(strip.text = element_text(face = "plain", size = 7.5, lineheight = 1.05))
+save_fig(fig2, "fig2_forced_choice_accuracy", 6.9, 4.6)
+fig2
+```
+
+# 3 Free-label agreement
+
+## 3.1 Coding of the free labels
+
+Each free-text response was coded into one of the seven expression families with the keyword dictionary below; responses matching no family were coded "Other". The result is the column `choice` of the free-labeling trials in `data/trials.csv`. Two responses were coded "Other" individually; their wording is not shown because free-text responses are not shared.
+
+```{r dictionary}
+negated_other <- "displeas|dissatisf|unsatisf|unamus"
+negated_happiness <- "unhapp|unpleased|discontent|\\bnot (very |so |too |really )?(happy|pleased|content)"
+recode_oe_emo <- function(x) {
+  x <- str_to_lower(str_trim(as.character(x)))
+  case_when(
+    str_detect(x, negated_other)                                                                         ~ "Other",
+    str_detect(x, negated_happiness)                                                                     ~ "Sadness",
+    str_detect(x, "happy|happiness|hapiness|happyness|joy|pleased|thrilled|excited|content|delight|smil|satisf|amus") ~ "Happiness",
+    str_detect(x, "sad|sadness|depress|miserable|down|melancholy|unhappiness|grief|hopeless|cry|tear|upset|disappoint|regret|sorrow|safness") ~ "Sadness",
+    str_detect(x, "angry|anger|\\bmadd?(\\b|en|er|ness)|pissed|seething|irritat|annoy|resent|grump|frustrat|agitat|livid|hostil|amger") ~ "Anger",
+    str_detect(x, "disgust|gross|repuls|distaste|cringe|nausea|dislike|disapprov|digust")                  ~ "Disgust",
+    str_detect(x, "fear|afraid|scared|fright|terror|dread|worried|worry|nervous|anxious|distress|\\bscary\\b|shudder") ~ "Fear",
+    str_detect(x, "surprise|suprise|suprised|shock|shocked|amazed|astonish|startl|surpri[sz]|surpirse|disbelief|aghast|\\boops\\b|got caught") ~ "Surprise",
+    str_detect(x, "neutral|nuetral|neatral|calm|stoic|blank|emotionless|nothing|unfazed|neautral|indifferen|\\bnone\\b|solemn|\\bidle\\b|\\bfine\\b|passiv") ~ "Neutral",
+    TRUE ~ "Other"
+  )
+}
+```
+
+## 3.2 Agreement model
+
+Agreement with the intended expression (1 = agree, 0 = not agree), analyzed with the same model as forced-choice accuracy.
+
+```{r oe-model}
+m_oe <- fit_or_load("oe_agreement_2way_image", function()
+  glmer(f_glmm, data = glmm_data(oe), family = binomial, control = ctl))
+```
+
+**Table 2.** Omnibus tests (Type II Wald χ² tests).
+
+```{r table-2}
+table_2 <- save_table(as_tibble(Anova(m_oe, type = 2), rownames = "term"), "table_2_free_label_omnibus")
+knitr::kable(table_2, digits = 3)
+```
+
+**Table S2** (free-label agreement). Random-effect standard deviations (logit scale).
+
+```{r table-s2-oe}
+knitr::kable(re_sd(m_oe), digits = 2)
+```
+
+**Agreement per expression** (Results text), population-averaged, and the share of responses outside the seven expression families.
+
+```{r oe-by-expression}
+oe_expr <- save_table(glmm_emm_pa(m_oe, ~ emotion, oe), "text_free_label_by_expression")
+knitr::kable(oe_expr %>% select(emotion, prob, asymp.LCL, asymp.UCL), digits = 1)
+save_table(tibble(pct_other = 100 * mean(oe$choice == "Other")), "text_free_label_outside_families")
+```
+
+**Table S6.** Agreement by expression and face age, with pairwise face-age comparisons.
+
+```{r table-s6}
+oe_emm_face <- save_table(glmm_emm_pa(m_oe, ~ face_age | emotion, oe), "table_S6_free_label_face_age_estimates")
+oe_con_face <- save_table(glmm_contrasts(m_oe, ~ face_age | emotion, oe), "table_S6_free_label_face_age_contrasts")
+knitr::kable(oe_emm_face %>% select(emotion, face_age, prob, asymp.LCL, asymp.UCL), digits = 1)
+knitr::kable(oe_con_face, digits = 3)
+```
+
+**Table S7.** Agreement by expression and participant age, with the comparison of the youngest and oldest groups (Holm-corrected for the three pairwise comparisons).
+
+```{r table-s7}
+oe_emm_rater <- save_table(glmm_emm_pa(m_oe, ~ rater_age | emotion, oe), "table_S7_free_label_participant_age_estimates")
+oe_con_rater <- save_table(glmm_contrasts(m_oe, ~ rater_age | emotion, oe) %>% filter(contrast == "young / old"),
+                           "table_S7_free_label_participant_age_contrasts")
+knitr::kable(oe_emm_rater %>% select(emotion, rater_age, prob, asymp.LCL, asymp.UCL), digits = 1)
+knitr::kable(oe_con_rater, digits = 3)
+```
+
+**Table S8.** Free labels (%) for neutral and sad faces by face age, by expression family.
+
+```{r table-s8}
+table_s8 <- save_table(misclassification_table(oe), "table_S8_free_label_misclassifications")
+knitr::kable(table_s8, digits = 1)
+```
+
+**Figure 3.** Forced-choice accuracy and free-label agreement by expression and face age (population-averaged estimates).
+
+```{r figure-3, fig.width = 6.9, fig.height = 3}
+fig3_data <- bind_rows(fc_emm_face %>% mutate(method = "Forced choice (7 options)"),
+                       oe_emm_face %>% mutate(method = "Free label (coded to emotion family)")) %>%
+  mutate(method = factor(method, levels = c("Forced choice (7 options)", "Free label (coded to emotion family)")))
+fig3 <- ggplot(fig3_data, aes(face_age, prob)) +
+  geom_line(aes(group = method, linetype = method), colour = accent, linewidth = 0.5) +
+  geom_point(aes(shape = method), colour = accent, fill = "white", size = 1.9, stroke = 0.8) +
+  facet_wrap(~ emotion, nrow = 1) +
+  scale_shape_manual(values = c(16, 21)) +
+  scale_linetype_manual(values = c("solid", "22")) +
+  scale_x_discrete(labels = c(young = "Y", middle = "M", old = "O"), expand = expansion(add = 0.4)) +
+  scale_y_continuous(limits = c(0, 100), breaks = seq(0, 100, 25), expand = expansion(add = c(0, 2))) +
+  labs(x = "Face age (Y = young, M = middle-aged, O = older)", y = "Responses naming the intended emotion (%)") +
+  theme_fig()
+save_fig(fig3, "fig3_forced_choice_vs_free_label", 6.9, 3.0)
+fig3
+```
+
+# 4 Dispersion of free labels in valence–arousal space
+
+Requires the free-text responses and the NRC VAD Lexicon (see the introduction); skipped otherwise.
+
+## 4.1 Valence and arousal of each response
+
+Responses are normalized (lower case, punctuation and extra whitespace removed, common misspellings corrected) and looked up in the lexicon. Responses not in the lexicon are matched approximately (Jaro–Winkler distance ≤ 0.12, more than four characters, at most two characters' difference in length, and not a correctly spelled English word); the remaining responses are unmatched and excluded.
+
+```{r vad, eval = has_free_text}
+library(stringdist)
+library(hunspell)
+score_vad <- function(oe, vad) {
+  vocab <- vad$word
+  oe <- oe %>% mutate(resp_l = str_to_lower(resp))
+  oe <- oe %>% mutate(resp_clean = case_when(
+    str_detect(resp_l, "^happ") ~ "happiness",
+    str_detect(resp_l, "^(sad|sorrow)") ~ "sadness",
+    str_detect(resp_l, "^ang") ~ "anger",
+    str_detect(resp_l, "^disgust") ~ "disgust",
+    str_detect(resp_l, "^surpris") ~ "surprise",
+    str_detect(resp_l, "^supris") ~ "surprise",
+    str_detect(resp_l, "^fear") ~ "fear",
+    str_detect(resp_l, "^neutr") ~ "neutral",
+    str_detect(resp_l, "^content") ~ "content",
+    str_detect(resp_l, "^disappoint") ~ "disappointed",
+    str_detect(resp_l, "^confus") ~ "confused",
+    TRUE ~ resp_l))
+  typo_dict <- c(
+    "hapy" = "happy", "happpy" = "happy", "haooy" = "happy", "hapoy" = "happy",
+    "angery" = "angry", "abger" = "anger", "ager" = "anger", "feae" = "fear",
+    "surprized" = "surprised", "suprised" = "surprised", "surpiese" = "surprised",
+    "siprised" = "surprised", "borrd" = "bored", "disapointed" = "disappointed",
+    "digust" = "disgust", "unamused" = "un-amused", "discust" = "disgust",
+    "netural" = "neutral",
+    "disguisted" = "disgusted", "oensive" = "pensive", "neautral" = "neutral",
+    "nuetral" = "neutral", "neutural" = "neutral", "netrual" = "neutral",
+    "neautrality" = "neutral", "acared" = "scared", "intrested" = "interested",
+    "consern" = "concern", "nutral" = "neutral", "solom" = "solemn",
+    "regrettful" = "regretful", "diagust" = "disgust", "nothing" = "neutral",
+    "none" = "neutral", "unemotional" = "neutral", "madd" = "mad", "stirn" = "stern",
+    "uncomfortableness" = "uncomfortable", "uspset" = "upset", "hurt feelings" = "hurt",
+    "professional smile" = "smile", "schock" = "shock", "cringy" = "cringe",
+    "noncaring" = "indifferent", "fakeness" = "fake", "aggrevated" = "aggravated",
+    "suspecious" = "suspicious", "playing mad" = "mad", "discousted" = "disgusted",
+    "in awe" = "awe", "indure" = "endure", "mild anger" = "anger",
+    "susprise" = "surprise", "all ok" = "ok", "schocked" = "shocked",
+    "little sad" = "sad", "suprized" = "surprised", "amger" = "anger",
+    "superised" = "surprised", "boref" = "bored", "mock surprise" = "surprise",
+    "safness" = "sadness", "surpeise" = "surprise", "inhappy" = "unhappy",
+    "friendlyness" = "friendly")
+  multiword_dict <- c(
+    "no emotion" = "emotionless", "no expression" = "expressionless",
+    "pissed off" = "pissed", "no feeling" = "emotionless", "grossed out" = "disgust",
+    "bad surprise" = "negative surprise", "bad mood" = "negative mood",
+    "unapproving" = "not approving")
+  typo_dict_regex <- setNames(typo_dict, paste0("\\b", names(typo_dict), "\\b"))
+  oe <- oe %>%
+    mutate(response_clean = resp_clean %>% str_to_lower() %>% str_trim() %>%
+             str_replace_all("[[:punct:]]", " ") %>% str_squish()) %>%
+    filter(response_clean != "") %>%
+    mutate(response_clean = str_replace_all(response_clean, multiword_dict),
+           response_clean = str_replace_all(response_clean, typo_dict_regex))
+  safe_amatch <- function(word, vocab, max_dist = 0.12) {
+    if (hunspell_check(word)) return(NA_character_)
+    if (nchar(word) <= 4) return(NA_character_)
+    idx <- amatch(word, vocab, method = "jw", maxDist = max_dist)
+    if (is.na(idx)) return(NA_character_)
+    cand <- vocab[idx]
+    if (abs(nchar(word) - nchar(cand)) > 2) return(NA_character_)
+    cand
+  }
+  uniq <- unique(oe$response_clean)
+  fuzzy_map <- tibble(response_clean = uniq,
+                      fuzzy = map_chr(uniq, ~ if (.x %in% vocab) NA_character_ else safe_amatch(.x, vocab)))
+  oe %>% left_join(fuzzy_map, by = "response_clean") %>%
+    mutate(match_type = case_when(response_clean %in% vocab ~ "exact",
+                                  !is.na(fuzzy) ~ "fuzzy", TRUE ~ "unmatched"),
+           response_match = if_else(match_type == "fuzzy", fuzzy, response_clean)) %>%
+    select(-fuzzy) %>%
+    left_join(vad %>% select(word, valence, arousal), by = c("response_match" = "word"))
+}
+
+vad <- read_tsv(path_vad, show_col_types = FALSE) %>% rename(word = term)
+free_text <- read_csv(path_free_text, show_col_types = FALSE) %>% filter(method == "OE") %>% as_factors()
+scored <- free_text %>%
+  left_join(curated %>% select(face_id, emotion, recommended), by = c("face_id", "emotion")) %>%
+  score_vad(vad)
+matches <- save_table(count(scored, match_type), "text_dispersion_lexicon_matches")
+knitr::kable(matches)
+```
+
+## 4.2 Dispersion scores
+
+Curated images only. For each face age × expression condition, the centroid is the mean valence and mean arousal of its responses. Dispersion is the Euclidean distance of a response from its centroid; valence and arousal dispersion are the absolute distances on each dimension.
+
+```{r dispersion, eval = has_free_text}
+disp <- scored %>% filter(recommended, !is.na(valence), !is.na(arousal)) %>%
+  group_by(face_age, emotion) %>%
+  mutate(centroid_v = mean(valence), centroid_a = mean(arousal),
+         dist = sqrt((valence - centroid_v)^2 + (arousal - centroid_a)^2),
+         dist_valence = abs(valence - centroid_v),
+         dist_arousal = abs(arousal - centroid_a)) %>%
+  ungroup() %>%
+  mutate(pid = factor(pid), face_id = factor(face_id), face_emo = factor(paste(face_id, emotion)))
+spread <- disp %>% group_by(face_age, emotion, centroid_v, centroid_a) %>%
+  summarise(spread_v = mean(dist_valence), spread_a = mean(dist_arousal), .groups = "drop")
+save_table(spread, "figure_4_centroids_and_spread")
+cat("Responses in the dispersion analysis:", nrow(disp), "\n")
+```
+
+**Surprise** (Results text): percentage of labels for surprised faces with positive and negative valence.
+
+```{r surprise, eval = has_free_text}
+surprise <- disp %>% filter(emotion == "Surprise") %>%
+  summarise(pct_positive = 100 * mean(valence > 0), pct_negative = 100 * mean(valence < 0))
+save_table(surprise, "text_surprise_valence")
+knitr::kable(surprise, digits = 0)
+```
+
+## 4.3 Dispersion models
+
+Linear mixed-effects models (REML) with face age, expression and their interaction as fixed effects and random intercepts for participant, identity and identity × expression; the second model adds participant age group and all its interactions.
+
+```{r dispersion-models, eval = has_free_text}
+re_disp <- "(1 | pid) + (1 | face_id) + (1 | face_emo)"
+lmm <- function(name, f) fit_or_load(paste0("oe_", name), function()
+  lmer(as.formula(paste(f, "+", re_disp)), data = disp, REML = TRUE))
+m_total   <- lmm("total",   "dist ~ face_age * emotion")
+m_valence <- lmm("valence", "dist_valence ~ face_age * emotion")
+m_arousal <- lmm("arousal", "dist_arousal ~ face_age * emotion")
+m_rater   <- lmm("rater3",  "dist ~ rater_age * face_age * emotion")
+```
+
+**Table S9.** Omnibus tests (Type III F tests, Satterthwaite degrees of freedom).
+
+```{r table-s9, eval = has_free_text}
+table_s9 <- imap_dfr(list(total = m_total, valence = m_valence, arousal = m_arousal, with_participant_age = m_rater),
+                     ~ as_tibble(anova(.x, type = 3, ddf = "Satterthwaite"), rownames = "term") %>% mutate(model = .y))
+save_table(table_s9, "table_S9_dispersion_omnibus")
+knitr::kable(table_s9 %>% select(model, term, NumDF, DenDF, `F value`, `Pr(>F)`), digits = 3)
+```
+
+**Table S10.** Dispersion by expression and face age, with the comparison of older and young faces (Holm-corrected for the three pairwise comparisons).
+
+```{r table-s10, eval = has_free_text}
+s10_emm <- save_table(as_tibble(summary(emmeans(m_total, ~ face_age | emotion))), "table_S10_dispersion_estimates")
+s10_con <- save_table(lmm_contrasts(m_total, ~ face_age | emotion) %>% filter(contrast == "old - young"),
+                      "table_S10_dispersion_face_age_contrasts")
+knitr::kable(s10_emm %>% select(emotion, face_age, emmean, asymp.LCL, asymp.UCL), digits = 3)
+knitr::kable(s10_con, digits = 3)
+```
+
+**Table S11.** Valence and arousal dispersion: face-age comparisons.
+
+```{r table-s11, eval = has_free_text}
+s11 <- bind_rows(lmm_contrasts(m_valence, ~ face_age | emotion) %>% mutate(dimension = "valence"),
+                 lmm_contrasts(m_arousal, ~ face_age | emotion) %>% mutate(dimension = "arousal"))
+save_table(s11, "table_S11_dispersion_valence_arousal_contrasts")
+knitr::kable(s11, digits = 3)
+```
+
+**Table S12.** Dispersion: participant-age comparisons within each expression (model with participant age).
+
+```{r table-s12, eval = has_free_text}
+s12 <- save_table(lmm_contrasts(m_rater, ~ rater_age | emotion), "table_S12_dispersion_participant_age_contrasts")
+knitr::kable(s12, digits = 3)
+```
+
+**Figure 4.** Free labels in valence–arousal space. Panel A: centroids by expression and face age. Panel B: ellipses around the centroids with half-widths equal to the mean valence dispersion (horizontal) and mean arousal dispersion (vertical).
+
+```{r figure-4, eval = has_free_text, fig.width = 6.9, fig.height = 3.9}
+library(ggrepel)
+library(patchwork)
+cent <- spread %>% transmute(emotion, face_age, v = centroid_v, a = centroid_a) %>% arrange(emotion, face_age)
+arrows <- cent %>% arrange(emotion, face_age) %>% group_by(emotion) %>%
+  mutate(v_end = lead(v), a_end = lead(a)) %>% filter(!is.na(v_end)) %>% ungroup()
+panel_a <- ggplot(cent, aes(v, a)) +
+  geom_hline(yintercept = 0, colour = grid, linewidth = 0.3) +
+  geom_vline(xintercept = 0, colour = grid, linewidth = 0.3) +
+  geom_segment(data = arrows, aes(x = v, y = a, xend = v_end, yend = a_end), colour = muted, linewidth = 0.4) +
+  geom_point(aes(fill = face_age), shape = 21, colour = "white", stroke = 0.5, size = 2.4) +
+  geom_text_repel(data = filter(cent, face_age == "young"), aes(label = emotion), size = 2.6,
+                  colour = ink, seed = 1, box.padding = 0.5, min.segment.length = 0.2,
+                  segment.colour = muted, segment.size = 0.25) +
+  scale_fill_manual(values = age_cols, labels = age_labels) +
+  coord_equal(xlim = c(-1.05, 1.05), ylim = c(-0.9, 1.05), expand = FALSE) +
+  scale_x_continuous(breaks = seq(-1, 1, 0.5)) +
+  annotate("text", x = c(-1, 1), y = -0.6, label = c("negative", "positive"), hjust = c(0, 1),
+           vjust = 0, size = 2.3, colour = ink2) +
+  annotate("text", x = -1, y = 0.9, label = "high arousal", hjust = 0, vjust = 1, size = 2.3, colour = ink2) +
+  labs(x = "Valence", y = "Arousal", title = "A  Where labels fall") +
+  theme_fig() + theme(panel.grid.major.y = element_blank(),
+                      plot.title = element_text(face = "bold", size = 8.5, colour = ink))
+
+theta <- seq(0, 2 * pi, length.out = 120)
+ell <- spread %>% rowwise() %>%
+  reframe(face_age, emotion, v = centroid_v + spread_v * cos(theta), a = centroid_a + spread_a * sin(theta))
+label_pos <- tribble(~emotion, ~lx, ~ly, ~hj,
+                     "Disgust", -1.0, 0.97, 0, "Anger", -0.55, 0.97, 0, "Fear", -0.27, 0.5, 0,
+                     "Surprise", 0.17, 0.86, 0.5, "Happiness", 0.88, 0.14, 0.5,
+                     "Sadness", -1.0, -0.66, 0, "Neutral", 0.27, -0.55, 0) %>%
+  mutate(emotion = factor(emotion, levels = emotion_levels)) %>%
+  left_join(spread %>% select(emotion, cv = centroid_v, ca = centroid_a), by = "emotion",
+            relationship = "one-to-many") %>%
+  group_by(emotion) %>% slice_min((cv - lx)^2 + (ca - ly)^2, n = 1) %>% ungroup()   # line to the nearest centroid
+panel_b <- ggplot() +
+  geom_hline(yintercept = 0, colour = grid, linewidth = 0.3) +
+  geom_vline(xintercept = 0, colour = grid, linewidth = 0.3) +
+  geom_polygon(data = ell, aes(v, a, group = interaction(emotion, face_age), colour = face_age, fill = face_age),
+               alpha = 0.06, linewidth = 0.45) +
+  geom_point(data = spread, aes(centroid_v, centroid_a, fill = face_age), shape = 21,
+             colour = "white", stroke = 0.4, size = 1.6) +
+  geom_segment(data = label_pos, aes(x = lx, y = ly, xend = cv, yend = ca), colour = muted, linewidth = 0.25) +
+  geom_label(data = label_pos, aes(lx, ly, label = emotion, hjust = hj), size = 2.4, colour = ink,
+             fill = "white", label.size = 0, label.padding = unit(0.08, "lines")) +
+  scale_fill_manual(values = age_cols, labels = age_labels, guide = "none") +
+  scale_colour_manual(values = age_cols, labels = age_labels, guide = "none") +
+  coord_equal(xlim = c(-1.05, 1.05), ylim = c(-0.9, 1.05), expand = FALSE) +
+  scale_x_continuous(breaks = seq(-1, 1, 0.5)) +
+  labs(x = "Valence", y = "Arousal", title = "B  Dispersion") +
+  theme_fig() + theme(panel.grid.major.y = element_blank(),
+                      plot.title = element_text(face = "bold", size = 8.5, colour = ink))
+fig4 <- (panel_a + panel_b + plot_layout(widths = c(1, 1), guides = "collect")) &
+  theme(legend.position = "bottom")
+save_fig(fig4, "fig4_valence_arousal", 6.9, 3.9)
+fig4
+```
+
+```{r session-info}
+sessionInfo()
+```

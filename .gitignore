@@ -1,0 +1,15 @@
+# Images are archived on Zenodo (see README.md)
+/images/
+/curated_sets/
+
+# Generated when the analysis is run
+/code/analysis.md
+/code/figure/
+/figure/
+/code/output/
+/data/NRC-VAD-Lexicon*
+
+.DS_Store
+.Rproj.user/
+.Rhistory
+.RData

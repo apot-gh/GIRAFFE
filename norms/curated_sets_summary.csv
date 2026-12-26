@@ -1,0 +1,8 @@
+expression,threshold_accuracy,identities,women,men,images
+happiness,90.1,55,29,26,165
+surprise,90.9,45,19,26,135
+anger,51.2,43,21,22,129
+sadness,35.3,40,17,23,120
+fear,38,43,21,22,129
+disgust,26,44,24,20,132
+neutral,42.8,36,13,23,108
