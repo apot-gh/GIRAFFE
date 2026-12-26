@@ -10,7 +10,7 @@ GIRAFFE extends the Generated Image Repository of Aging Faces (GIRAF; Pot & Cars
 
 The database is stored in two places:
 
-- **Zenodo** ([DOI to be added]): the images, as `images.zip` and `curated_sets.zip`
+- **[Zenodo](https://doi.org/10.5281/zenodo.25669252)**: the images, as `images.zip` and `curated_sets.zip`
 - **[GitHub](https://github.com/apot-gh/GIRAFFE)**: the norms, trial-level data and analysis code
 
 To obtain the structure below, download the GitHub repository and unzip the two zip files from Zenodo in its main folder. The analysis code runs without the images.
@@ -63,7 +63,7 @@ If you use these images, please cite:
 
 To cite the dataset itself:
 
-> Pot, A., & Carstensen, L. L. (2026). *GIRAFFE: Generated Image Repository of Aging Faces with Facial Expressions* [Data set]. Zenodo. [DOI to be added]
+> Pot, A., & Carstensen, L. L. (2026). *GIRAFFE: Generated Image Repository of Aging Faces with Facial Expressions* [Data set]. Zenodo. https://doi.org/10.5281/zenodo.25669252
 
 ## Licence and responsible use
 
