@@ -1,6 +1,6 @@
 # GIRAFFE: Generated Image Repository of Aging Faces with Facial Expressions
 
-This repository contains 1,302 images of AI-generated faces of the same 62 individuals at three ages (young, middle-aged and older adulthood), each showing six emotional expressions (happiness, surprise, anger, sadness, fear, disgust) and a neutral expression. Every image has validation norms from 983 U.S. adults aged 18–85.
+GIRAFFE is a database of 1,302 images of AI-generated faces of the same 62 individuals at three ages (young, middle-aged and older adulthood), each showing six emotional expressions (happiness, surprise, anger, sadness, fear, disgust) and a neutral expression. Every image has validation norms from 983 U.S. adults aged 18–85.
 
 Because each identity appears at all three ages with identical expression parameters, the database can be used to study how face age relates to emotion perception without comparing different people.
 
@@ -8,17 +8,22 @@ GIRAFFE extends the Generated Image Repository of Aging Faces (GIRAF; Pot & Cars
 
 ## Contents
 
-| Folder or file | What it contains |
-|---|---|
-| `images/young/`, `images/middle/`, `images/older/` | 434 images per face age (62 identities × 7 expressions), PNG, 512 × 512 px |
-| `curated_sets/[expression]/` | Copies of the images in the curated set for each expression (see [Choosing images](#choosing-images)) |
-| `norms/image_norms.csv` | One row per image: identity and gender, forced-choice accuracy with 95% CI, most frequent response, free-label agreement, and whether the image is in a curated set |
-| `norms/curated_sets_summary.csv` | Inclusion threshold and size of each curated set |
-| `norms/codebook.md` | Description of every column |
-| `data/trials.csv` | De-identified trial-level data of the validation study (see `data/codebook.md`) |
-| `code/analysis.Rmd` | R code of the analyses reported in the article, in the order of the article |
+The database is stored in two places:
 
-The images are archived on Zenodo ([DOI to be added]) as `images.zip` and `curated_sets.zip`. The norms, trial-level data and analysis code are available on [GitHub](https://github.com/apot-gh/GIRAFFE). To obtain the structure above, download the GitHub repository and unzip the two zip files from Zenodo in its main folder. The analysis code runs without the images.
+- **Zenodo** ([DOI to be added]): the images, as `images.zip` and `curated_sets.zip`
+- **[GitHub](https://github.com/apot-gh/GIRAFFE)**: the norms, trial-level data and analysis code
+
+To obtain the structure below, download the GitHub repository and unzip the two zip files from Zenodo in its main folder. The analysis code runs without the images.
+
+| Folder or file | Stored on | What it contains |
+|---|---|---|
+| `images/young/`, `images/middle/`, `images/older/` | Zenodo | 434 images per face age (62 identities × 7 expressions), PNG, 512 × 512 px |
+| `curated_sets/[expression]/` | Zenodo | Copies of the images in the curated set for each expression (see [Choosing images](#choosing-images)) |
+| `norms/image_norms.csv` | GitHub | One row per image: identity and gender, forced-choice accuracy with 95% CI, most frequent response, free-label agreement, and whether the image is in a curated set |
+| `norms/curated_sets_summary.csv` | GitHub | Inclusion threshold and size of each curated set |
+| `norms/codebook.md` | GitHub | Description of every column |
+| `data/trials.csv` | GitHub | De-identified trial-level data of the validation study (see `data/codebook.md`) |
+| `code/analysis.Rmd` | GitHub | R code of the analyses reported in the article, in the order of the article |
 
 **File names** follow the pattern `[identity]_[face age]_[expression].png`, for example `af_f1_older_sadness.png`. The identity codes are the same as in GIRAF, so each identity can be linked to the original GIRAF images and their validation data.
 
