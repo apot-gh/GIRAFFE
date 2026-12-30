@@ -11,7 +11,7 @@ GIRAFFE extends the Generated Image Repository of Aging Faces (GIRAF; Pot & Cars
 The database is stored in two places:
 
 - **[Zenodo](https://doi.org/10.5281/zenodo.25669252)**: the images, as `images.zip` and `curated_sets.zip`
-- **[GitHub](https://github.com/apot-gh/GIRAFFE)**: the norms, trial-level data and analysis code
+- **[GitHub](https://github.com/apot-gh/GIRAFFE)**: the norms, trial-level data, analysis code and image generation steps
 
 To obtain the structure below, download the GitHub repository and unzip the two zip files from Zenodo in its main folder. The analysis code runs without the images.
 
@@ -24,6 +24,7 @@ To obtain the structure below, download the GitHub repository and unzip the two 
 | `norms/codebook.md` | GitHub | Description of every column |
 | `data/trials.csv` | GitHub | De-identified trial-level data of the validation study (see `data/codebook.md`) |
 | `code/analysis.Rmd` | GitHub | R code of the analyses reported in the article, in the order of the article |
+| `generation/pipeline_steps.md` | GitHub | Steps and commands used to transfer the expressions onto the GIRAF faces with LivePortrait and FFmpeg |
 
 **File names** follow the pattern `[identity]_[face age]_[expression].png`, for example `af_f1_older_sadness.png`. The identity codes are the same as in GIRAF, so each identity can be linked to the original GIRAF images and their validation data.
 
